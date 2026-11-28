@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>イライラ洗濯物</title>
+<meta name="description" content="風に揺れる洗濯物を、ぐらぐらのさおにそっと干していくイライラ棒風ゲーム。ゲージを溜めずに全部干せるかな？">
+<link rel="canonical" href="https://muse-motoko.github.io/iraira-laundry/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="イライラ洗濯物">
+<meta property="og:title" content="イライラ洗濯物">
+<meta property="og:description" content="風に揺れる洗濯物を、ぐらぐらのさおにそっと干していくイライラ棒風ゲーム。ゲージを溜めずに全部干せるかな？">
+<meta property="og:url" content="https://muse-motoko.github.io/iraira-laundry/">
+<meta property="og:image" content="https://muse-motoko.github.io/iraira-laundry/ogp.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="イライラ洗濯物のプレイ画面">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="イライラ洗濯物">
+<meta name="twitter:description" content="風に揺れる洗濯物を、ぐらぐらのさおにそっと干していくイライラ棒風ゲーム。">
+<meta name="twitter:image" content="https://muse-motoko.github.io/iraira-laundry/ogp.png">
+<meta name="theme-color" content="#2b2f36">
+<style>
+  html, body { margin: 0; height: 100%; background: #2b2f36; display: flex; align-items: center; justify-content: center; }
+  canvas { max-width: 100vw; max-height: 100vh; aspect-ratio: 480 / 720; height: auto; }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="720"></canvas>
+<script src="logic.js"></script>
+<script src="laundry.js"></script>
+<script src="render.js"></script>
+<script src="events.js"></script>
+<script src="fx.js"></script>
+<script src="game.js"></script>
+<script>
+  // ?labels=1 で名前札つきの静止画、?t=秒 で風の時刻固定（スクリーンショット用・従来の見本表示）
+  // ?shot=start|playing|cleared|failed でゲーム画面の静止画（スクリーンショット用）
+  var q = new URLSearchParams(location.search);
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  if (q.has('labels') || (q.has('t') && !q.has('shot'))) {
+    IrairaRender.drawScene(ctx, q.has('t') ? parseFloat(q.get('t')) : 0, { labels: q.has('labels') });
+  } else {
+    // ?events=0 でイベントなし。?shot=sock|shirt|hanger|clothespin|gust|sheet|lastOne（&stage=...）でイベント発生中の静止画
+    var evShot = ['sock', 'shirt', 'hanger', 'clothespin', 'gust', 'sheet', 'lastOne'].indexOf(q.get('shot')) >= 0;
+    var sfx = IrairaFx.createSfx();
+    var game = new IrairaGame.Game({ sound: function (n, a) { sfx.play(n, a); }, config: { eventChance: q.get('events') === '0' || q.has('shot') ? 0 : IrairaLogic.CONFIG.eventChance } });
+    window.game = game;
+    // 画面座標 → 論理座標（480x720）
+    function pos(e) {
+      var r = canvas.getBoundingClientRect();
+      return [(e.clientX - r.left) * 480 / r.width, (e.clientY - r.top) * 720 / r.height];
+    }
+    canvas.style.touchAction = 'none';   // スクロール・ズームに奪われないように
+    canvas.addEventListener('pointerdown', function (e) {
+      sfx.unlock();   // 最初の操作で音を有効にする
+      var p = pos(e); canvas.setPointerCapture(e.pointerId);
+      game.pointerDown(p[0], p[1], e.pointerId); e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', function (e) { var p = pos(e); game.pointerMove(p[0], p[1], e.pointerId); });
+    ['pointerup', 'pointercancel'].forEach(function (n) {
+      canvas.addEventListener(n, function (e) { var p = pos(e); game.pointerUp(p[0], p[1], e.pointerId); });
+    });
+    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    if (q.has('shot')) {
+      // 静止画用：決まった状態を作って一度だけ描く
+      var shot = q.get('shot');
+      if (shot !== 'start') {
+        game.start();
+        var n = evShot ? 4 : shot === 'playing' ? 4 : shot === 'failed' ? 6 : 10;
+        var poleY = [190, 300];
+        for (var i = 0; i < n; i++) {
+          var it = game.queue[game.next];
+          game.pointerDown(300, 560, 1);
+          var tx = 60 + (i % 5) * 85, ty = poleY[i < 5 ? 0 : 1];
+          if (evShot) { tx = i ? 90 + (i - 1) * 130 : 60; ty = poleY[i ? 1 : 0]; }   // 靴下だけ1段目（隣が空く）
+          game.pointerMove(tx, ty + 44, 1);
+          game.pointerUp(tx, ty + 44, 1);
+        }
+        if (shot === 'playing') {
+          game.state.timeLeft = 38; game.state.gauge = 46;
+          game.pointerDown(300, 560, 1); game.pointerMove(240, 400, 1);
+        }
+        if (evShot) {
+          var E = IrairaEvents, stage = q.get('stage') || '';
+          game.rng = function () { return 0; };
+          if (shot === 'lastOne') { game.next = game.queue.length; game.state.hung = game.state.config.target; }   // 最後の1枚を干した直後
+          E.start(game, shot);
+          if (shot === 'shirt' && stage) { var ev = game.event; ev.untied = true; if (stage === 'half') ev.age = 3; }
+          if (shot === 'hanger' && stage === 'half') { game.event.swings = 1; game.event.seg = 20; }
+          if (shot === 'clothespin') {
+            var step = { warn: 0.7, fall: 1.2 + 0.25, fell: 3 }[stage || 'warn'];
+            for (var k = 0; k < Math.round(step / 0.05); k++) game.update(0.05);
+          }
+          if (shot === 'gust' && stage === 'half') { var gi = game.event.items[0]; gi.x = gi.ox; gi.fixed = true; }
+          if (shot === 'sheet' && stage) { var se = game.event; se.prog = stage === 'half' ? 150 : 40; if (stage === 'grab') { se.hold = {}; se.hx = se.x + 70; se.hy = se.hy - 20; } }
+          if (shot === 'lastOne') game.update(stage === 'reveal' ? 0.3 : 1.2);
+          if (shot === 'sock' || shot === 'shirt' || shot === 'hanger' || shot === 'gust' || shot === 'sheet') { game.update(0.4); }
+          game.state.gauge = 40;
+        }
+        if (shot === 'failed') { game.state.gauge = 100; game.checkEnd(); }
+        if (!evShot) game.update(0.3);
+        game.floaters = [];
+      }
+      if (q.has('rain')) game.state.timeLeft = game.state.config.rainTime * (1 - parseFloat(q.get('rain')));   // ?rain=0〜1 雨までの進行度
+      game.time = parseFloat(q.get('t') || '3.0') + 1;
+      if (q.has('combo')) {   // ?combo=n 直前に n コンボ目を干した演出
+        var cs = game.state, cn = parseInt(q.get('combo'), 10), lv = cn % cs.config.comboStep === 0 ? cn / cs.config.comboStep : 0;
+        cs.combo = cn; cs.maxCombo = cn; game.comboPop = game.time - 0.1; game.floaters = [];
+        game.floater(lv ? 'スッキリ！ ' + cn + 'コンボ' : 'ぴたっ', 150, 160, lv ? '#e65100' : '#2e7d32');
+        IrairaFx.burst(game.bursts, 150, 200, lv, game.time - 0.25);
+        if (lv) { game.flashAt = game.time - 0.1; game.flashLv = lv; }
+        game.floaters.forEach(function (f) { f.born = game.time - 0.255; });
+      }
+      game.endAt = -9;
+      game.draw(ctx);
+    } else {
+      var last = performance.now();
+      (function frame(now) {
+        game.update(Math.min(0.1, (now - last) / 1000)); last = now;
+        game.draw(ctx);
+        requestAnimationFrame(frame);
+      })(last);
+    }
+  }
+</script>
+</body>
+</html>
